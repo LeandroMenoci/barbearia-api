@@ -2,6 +2,7 @@ package com.barbearia.api.service;
 
 import com.barbearia.api.dto.AgendamentoRequest;
 import com.barbearia.api.dto.AgendamentoResponse;
+import com.barbearia.api.dto.ReagendamentoRequest;
 import com.barbearia.api.exception.ConflitoException;
 import com.barbearia.api.exception.RecursoNaoEncontradoException;
 import com.barbearia.api.exception.RegraNegocioException;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 
 @Service
@@ -26,6 +28,15 @@ public class AgendamentoService {
     private final ClienteRepository clienteRepository;
     private final BarbeiroRepository barbeiroRepository;
     private final ServicoRepository servicoRepository;
+
+    // Horário de funcionamento da barbearia
+    // "static final"= constante da classe, não muda e não pertence a nenhuma instancia
+    private static final LocalTime ABERTURA = LocalTime.of(9,0);
+    private static final LocalTime FECHAMENTO = LocalTime.of(19,0);
+
+    // Usado ao CRIAR um agendamento, quando ainda não existe nenhum id para ignorar
+    // Nenhum registyro real tem id -1, então a condição "id <> -1" sempre passa
+    private static final Long NENHUM_AGENDAMENTO = -1L;
 
     // Cria um agendamento aplicando todas as regras de negócio
     @Transactional
@@ -50,14 +61,10 @@ public class AgendamentoService {
         LocalDateTime fim = inicio.plusMinutes(servico.getDuracaoMinutos());
 
         // 4) Regra: o barbeiro não pode ter dois atendimentos sobrepostos
-        if (repository.existeConflitoBarbeiro(barbeiro.getId(), inicio, fim, StatusAgendamento.AGENDADO)) {
-            throw new ConflitoException("O barbeiro já possui um agendamento neste horário");
-        }
+        validarHorarioFuncionamento(inicio, fim);
 
         // 5) Regra: o cliente também não pode estar em dois lugares ao mesmo tempo
-        if (repository.existeConflitoCliente(cliente.getId(), inicio, fim, StatusAgendamento.AGENDADO)) {
-            throw new ConflitoException("O cliente já possui um agedamento neste horário");
-        }
+        validarConflitos(cliente.getId(), barbeiro.getId(), inicio, fim, NENHUM_AGENDAMENTO);
 
         // 6) Tudo certo: monta a entidade e salva
         Agendamento agendamento = new  Agendamento();
@@ -69,6 +76,36 @@ public class AgendamentoService {
         // o status já nasce como AGENDADO (valor padrão da entidade)
 
         return paraResponse(repository.save(agendamento));
+    }
+
+    // Muda o horário de um agendamento existente
+    @Transactional
+    public AgendamentoResponse reagendar(Long id, ReagendamentoRequest dados) {
+        Agendamento agendamento = buscarEntidade(id);
+
+        // Só se reagenda quem ainda está AGENDADO (cancelado/concluido é "final")
+        exigirAgendado(agendamento);
+
+        // Se o barbeiro foi desativado depois do agendamento original, não faz sentido manter
+        if (!agendamento.getBarbeiro().isAtivo()) {
+            throw new RegraNegocioException("Este barbeiro não está mais disponível");
+        }
+
+        // O fim é recalculado com a duração do serviço, igual na criação
+        LocalDateTime inicio = dados.dataHoraInicio();
+        LocalDateTime fim = inicio.plusMinutes(agendamento.getServico().getDuracaoMinutos());
+
+        // Mesmas regras da criação
+        validarHorarioFuncionamento(inicio, fim);
+        // ... mas ignorando o PRÓPRIO agendamento, para ele não conflitar consigo mesmo
+        validarConflitos(agendamento.getCliente().getId(), agendamento.getBarbeiro().getId(), inicio, fim, agendamento.getId());
+
+        // só alteramos a entidade DEPOIS de validar tudo.
+        // Sem save(): o Hibernate grava sozinho ao final da transação
+        agendamento.setDataHoraInicio(inicio);
+        agendamento.setDataHoraFim(fim);
+
+        return paraResponse(agendamento);
     }
 
     // Lista todos os agendamentos (usa a consulta com JOIN FETCH)
@@ -99,6 +136,13 @@ public class AgendamentoService {
     public AgendamentoResponse concluir(Long id) {
         Agendamento agendamento = buscarEntidade(id);
         exigirAgendado(agendamento);
+
+        // Não dá para concluir um atendimento que ainda nem começou
+        // LocalDateTime.now() devolve a data/hora atual do servidor
+        if (LocalDateTime.now().isBefore(agendamento.getDataHoraInicio())) {
+            throw new RegraNegocioException("Não é possível concluir um atendimento que ainda não começou");
+        }
+
         agendamento.setStatus(StatusAgendamento.CONCLUIDO);
         return paraResponse(agendamento);
     }
@@ -137,5 +181,31 @@ public class AgendamentoService {
                 a.getDataHoraFim(),
                 a.getStatus()
         );
+    }
+
+    // Garante que o atendimento começa e termina dentro do expediente
+    private void validarHorarioFuncionamento(LocalDateTime inicio, LocalDateTime fim) {
+        boolean comecaAntesDeAbrir = inicio.toLocalTime().isBefore(ABERTURA);
+        boolean terminaDepoisDeFechar = fim.toLocalTime().isAfter(FECHAMENTO);
+        // Se o fim cai em outro dia, o atendimento atravessou a meia-noite
+        boolean viraODia = !fim.toLocalDate().equals(inicio.toLocalDate());
+
+        if (comecaAntesDeAbrir || terminaDepoisDeFechar || viraODia) {
+            throw new RegraNegocioException(
+                    "Fora do horário de funcionamento (" + ABERTURA + " às "  + FECHAMENTO + ")"
+            );
+        }
+    }
+
+    // Verifica os dois conflitos possíveis (barbeiro e cliente)
+    // "idIgnorado" é o agendamento que não deve contar como conflito
+    private void validarConflitos(Long clienteId, Long barbeiroId, LocalDateTime inicio, LocalDateTime fim, Long idIgnorado) {
+        if (repository.existeConflitoBarbeiro(barbeiroId, inicio, fim, StatusAgendamento.AGENDADO, idIgnorado)){
+            throw new ConflitoException("O barbeiro já possui um agendamento neste horário");
+        }
+
+        if (repository.existeConflitoCliente(clienteId, inicio, fim, StatusAgendamento.AGENDADO, idIgnorado)){
+            throw new ConflitoException("O cliente já possui um agendamento neste horário");
+        }
     }
 }
