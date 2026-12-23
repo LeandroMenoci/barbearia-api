@@ -40,4 +40,11 @@ public class GlobalExceptionHandler {
         var erro = new ErroResposta(400, "Dados inválidos", campos, LocalDateTime.now());
         return ResponseEntity.badRequest().body(erro);
     }
+
+    // Regra de negócio violada -> 422 Unprocessable Entity
+    @ExceptionHandler(RegraNegocioException.class)
+    public ResponseEntity<ErroResposta> tratarRegraNegocio(RegraNegocioException ex) {
+        var erro = new ErroResposta(422, ex.getMessage(), null, LocalDateTime.now());
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(erro);
+    }
 }
