@@ -1,4 +1,8 @@
 package com.barbearia.api.dto;
 
-public record BarbeiroResponse() {
+// Só devolvemos barbeiros ativos, então "ativo" não precisa aparecer
+public record BarbeiroResponse(
+        Long id,
+        String nome
+) {
 }
