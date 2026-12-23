@@ -1,0 +1,16 @@
+# Define os serviços que o Docker vai subir
+services:
+  db:
+    image: postgres:16            # versão do PostgreSQL
+    container_name: barbearia-db  # nome do container
+    environment:
+      POSTGRES_DB: barbearia      # nome do banco criado automaticamente
+      POSTGRES_USER: admin        # usuário do banco
+      POSTGRES_PASSWORD: 123456 # senha (apenas para desenvolvimento!)
+    ports:
+      - "5432:5432"               # porta da sua máquina : porta do container
+    volumes:
+      - barbearia-data:/var/lib/postgresql/data  # guarda os dados mesmo se o container parar
+
+volumes:
+  barbearia-data:
