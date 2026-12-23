@@ -3,6 +3,7 @@ package com.barbearia.api.controller;
 
 import com.barbearia.api.dto.AgendamentoRequest;
 import com.barbearia.api.dto.AgendamentoResponse;
+import com.barbearia.api.dto.ReagendamentoRequest;
 import com.barbearia.api.service.AgendamentoService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -47,5 +48,11 @@ public class AgendamentoController {
     @PatchMapping("/{id}/concluir")
     public AgendamentoResponse concluir(@PathVariable Long id) {
         return service.concluir(id);
+    }
+
+    // PATCH /agendamentos/5/reagendar -> muda apenas o horário
+    @PatchMapping("/{id}/reagendar")
+    public AgendamentoResponse reagendar(@PathVariable Long id, @RequestBody @Valid ReagendamentoRequest dados) {
+        return service.reagendar(id, dados);
     }
 }
